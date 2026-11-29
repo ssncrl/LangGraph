@@ -49,10 +49,20 @@ In one or two sentences: did it pass, and why?"""
     return {"explanation": answer.content}
 
 def fix(state):
-    code = state["code"].replace("a - b", "a + b")   # the only bug this fix knows
-    open("calculator.py", "w").write(code)
-    print("fix: rewrote calculator.py")
-    return {"code": code, "tries": state["tries"] + 1}
+    code = state["code"]
+    result = state["result"]
+    explanation = state["explanation"]
+    prompt = f"""This Python file has a bug:
+
+    {code}
+add(2, 3) returned {result}. It should return 5.
+Why: {explanation}
+Reply with only the corrected file. No explanation, no markdown."""
+    answer = llm.invoke(prompt)
+    new_code = answer.content.replace("```python", "").replace("```", "").strip() + "\n"
+    open("calculator.py", "w").write(new_code)
+    print("fix: the AI rewrote calculator.py")
+    return {"code": new_code, "tries": state["tries"] + 1}
 
 def deploy(state):
     os.makedirs("release", exist_ok=True)
