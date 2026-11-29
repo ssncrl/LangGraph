@@ -20,6 +20,7 @@ class State(TypedDict):
     result: int    # test writes this
     passed: bool   # test writes this
     explanation: str  # explain writes this
+    tries: int    # explain writes this
     status: str    # deploy writes this
 
 
@@ -51,7 +52,7 @@ def fix(state):
     code = state["code"].replace("a - b", "a + b")   # the only bug this fix knows
     open("calculator.py", "w").write(code)
     print("fix: rewrote calculator.py")
-    return {"code": code}
+    return {"code": code, "tries": state["tries"] + 1}
 
 def deploy(state):
     os.makedirs("release", exist_ok=True)
@@ -59,10 +60,16 @@ def deploy(state):
     print("deploy: copied to release/")
     return {"status": "deployed " + state["version"]}
 
+def give_up(state):
+    print("give_up: still failing after", state["tries"], "tries")
+    return {"status": "not deployed"}
+
 # The fork in the road: after test, return the name of the next box
 def after_test(state):
     if state["passed"]:
         return "deploy"
+    if state["tries"] >= 3:
+        return "give_up"
     return "explain"
 
 # The arrows
@@ -72,16 +79,18 @@ graph.add_node("test", test)
 graph.add_node("explain", explain)
 graph.add_node("fix", fix)
 graph.add_node("deploy", deploy)
+graph.add_node("give_up", give_up)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
-graph.add_conditional_edges("test", after_test, ["deploy", "explain"])
+graph.add_conditional_edges("test", after_test, ["deploy", "explain", "give_up"])
 graph.add_edge("explain", "fix")
 graph.add_edge("fix", "test")
+graph.add_edge("give_up", END)
 graph.add_edge("deploy", END)
 app = graph.compile()
 
-for update in app.stream({"version": "v1.0"}):
-    print(update)
+final = app.invoke({"version": "v1.0", "tries": 0})
+print(final)
 
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
 open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
