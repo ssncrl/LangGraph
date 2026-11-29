@@ -2,7 +2,7 @@ import os
 import shutil
 from typing import TypedDict
 
-from langgraph.graph import StateGraph, START, END
+#from langgraph.graph import StateGraph, START, END #step 4 
 
 
 # The folder: every box reads from it and writes into it
@@ -35,19 +35,23 @@ def deploy(state):
     return {"status": "deployed " + state["version"]}
 
 
-# The arrows
-graph = StateGraph(State)
-graph.add_node("build", build)
-graph.add_node("test", test)
-graph.add_node("deploy", deploy)
-graph.add_edge(START, "build")
-graph.add_edge("build", "test")
-graph.add_edge("test", "deploy")
-graph.add_edge("deploy", END)
-app = graph.compile()
+# --- try it (delete later) ---
+folder = {"version": "v1.0"}
+print(build(folder))
+print(test(folder))
+# # The arrows
+# graph = StateGraph(State)
+# graph.add_node("build", build)
+# graph.add_node("test", test)
+# graph.add_node("deploy", deploy)
+# graph.add_edge(START, "build")
+# graph.add_edge("build", "test")
+# graph.add_edge("test", "deploy")
+# graph.add_edge("deploy", END)
+# app = graph.compile()
 
-final = app.invoke({"version": "v1.0"})
-print(final)
+#final = app.invoke({"version": "v1.0"})
+#print(final)
 
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
-open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
+#open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
