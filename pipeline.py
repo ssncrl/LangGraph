@@ -1,3 +1,4 @@
+import difflib
 import importlib
 import os
 import shutil
@@ -6,7 +7,8 @@ from typing import TypedDict
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langgraph.graph import StateGraph, START, END #step 4 
-
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import interrupt
 import calculator  # import the calculator module to ensure it's available for testing
 
 load_dotenv()
@@ -17,10 +19,12 @@ llm = ChatGroq(model="openai/gpt-oss-120b")
 class State(TypedDict):
     version: str   # input
     code: str     # build writes this (fix rewrites it)
+    original:str # build writes this (fix rewrites it)
     result: int    # test writes this
     passed: bool   # test writes this
     explanation: str  # explain writes this
     tries: int    # explain writes this
+    approved: bool  # deploy writes this
     status: str    # deploy writes this
 
 
@@ -28,7 +32,7 @@ class State(TypedDict):
 def build(state):
     print("build: reading calculator.py")
     code = open("calculator.py").read()
-    return {"code": code}
+    return {"code": code, "original": code}
 
 
 def test(state):
@@ -60,7 +64,6 @@ Why: {explanation}
 Reply with only the corrected file. No explanation, no markdown."""
     answer = llm.invoke(prompt)
     new_code = answer.content.replace("```python", "").replace("```", "").strip() + "\n"
-    new_code = "def add(a, b):\n    return 5\n"   # PRETEND: a lazy AI that only makes the test pass 
     open("calculator.py", "w").write(new_code)
     print("fix: the AI rewrote calculator.py")
     return {"code": new_code, "tries": state["tries"] + 1}
@@ -74,14 +77,24 @@ def deploy(state):
 def give_up(state):
     print("give_up: still failing after", state["tries"], "tries")
     return {"status": "not deployed"}
+def approve(state):
+    # Show a person what changed, then wait. When the run is resumed, this box runs
+    # again from the top, and interrupt() returns the person's answer instead of pausing.
+    diff = "".join(difflib.unified_diff(
+        state["original"].splitlines(keepends=True),
+        state["code"].splitlines(keepends=True),
+        "calculator.py (before)", "calculator.py (after)"))
+    answer = interrupt({"diff": diff or "(no change: the code passed as it was)"})
+    return {"approved": answer.strip().lower() == "y"}
 
 # The fork in the road: after test, return the name of the next box
 def after_test(state):
     if state["passed"]:
-        return "deploy"
+        return "approve"
     if state["tries"] >= 3:
         return "give_up"
     return "explain"
+
 
 # The arrows
 graph = StateGraph(State)
@@ -89,19 +102,25 @@ graph.add_node("build", build)
 graph.add_node("test", test)
 graph.add_node("explain", explain)
 graph.add_node("fix", fix)
+graph.add_node("approve", approve)
 graph.add_node("deploy", deploy)
 graph.add_node("give_up", give_up)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
-graph.add_conditional_edges("test", after_test, ["deploy", "explain", "give_up"])
+graph.add_conditional_edges("test", after_test, ["approve", "explain", "give_up"])
+graph.add_edge("approve", "deploy")
 graph.add_edge("explain", "fix")
 graph.add_edge("fix", "test")
 graph.add_edge("give_up", END)
 graph.add_edge("deploy", END)
-app = graph.compile()
+app = graph.compile(checkpointer=InMemorySaver())  # step 4: add a checkpoint saver
 
-final = app.invoke({"version": "v1.0", "tries": 0})
-print(final)
-
+# A checkpointer saves the folder under a name (thread_id), so a paused run can be found again
+config = {"configurable": {"thread_id": "1"}}
+result = app.invoke({"version": "v1.0", "tries": 0}, config)
+if "__interrupt__" in result:              # the graph stopped inside approve
+    print(result["__interrupt__"][0].value["diff"])
+    print("Paused: waiting for a person.")
+    
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
 open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
