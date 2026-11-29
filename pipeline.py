@@ -37,7 +37,7 @@ def deploy(state):
 # The arrows
 graph = StateGraph(State)
 graph.add_node("build", build)
-graph.add_node("test", test)
+graph.add_node("test", tset)
 graph.add_node("deploy", deploy)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
