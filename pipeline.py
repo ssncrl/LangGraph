@@ -50,6 +50,12 @@ def deploy(state):
     print("deploy: copied to release/")
     return {"status": "deployed " + state["version"]}
 
+# The fork in the road: after test, return the name of the next box
+def after_test(state):
+    if state["passed"]:
+        return "deploy"
+    return "explain"
+
 # The arrows
 graph = StateGraph(State)
 graph.add_node("build", build)
@@ -58,8 +64,8 @@ graph.add_node("explain", explain)
 graph.add_node("deploy", deploy)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
-graph.add_edge("test", "explain")
-graph.add_edge("explain", "deploy")
+graph.add_conditional_edges("test", after_test, ["deploy", "explain"])
+graph.add_edge("explain", END)
 graph.add_edge("deploy", END)
 app = graph.compile()
 
