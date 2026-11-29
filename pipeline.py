@@ -1,3 +1,4 @@
+import importlib
 import os
 import shutil
 from typing import TypedDict
@@ -6,6 +7,8 @@ from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langgraph.graph import StateGraph, START, END #step 4 
 
+import calculator  # import the calculator module to ensure it's available for testing
+
 load_dotenv()
 # Model names change over time. Current list: https://console.groq.com/docs/models
 llm = ChatGroq(model="openai/gpt-oss-120b")
@@ -13,7 +16,7 @@ llm = ChatGroq(model="openai/gpt-oss-120b")
 # The folder: every box reads from it and writes into it
 class State(TypedDict):
     version: str   # input
-    code: str      # build writes this
+    code: str     # build writes this (fix rewrites it)
     result: int    # test writes this
     passed: bool   # test writes this
     explanation: str  # explain writes this
@@ -28,8 +31,8 @@ def build(state):
 
 
 def test(state):
-    from calculator import add
-    result = add(2, 3)
+    importlib.reload(calculator)   # read calculator.py again: fix may have changed it
+    result = calculator.add(2, 3)
     print("test: add(2, 3) =", result)
     return {"result": result, "passed": result == 5}
 
@@ -43,6 +46,12 @@ In one or two sentences: did it pass, and why?"""
     answer = llm.invoke(prompt)
     print("explain:", answer.content)
     return {"explanation": answer.content}
+
+def fix(state):
+    code = state["code"].replace("a - b", "a + b")   # the only bug this fix knows
+    open("calculator.py", "w").write(code)
+    print("fix: rewrote calculator.py")
+    return {"code": code}
 
 def deploy(state):
     os.makedirs("release", exist_ok=True)
@@ -61,11 +70,13 @@ graph = StateGraph(State)
 graph.add_node("build", build)
 graph.add_node("test", test)
 graph.add_node("explain", explain)
+graph.add_node("fix", fix)
 graph.add_node("deploy", deploy)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
 graph.add_conditional_edges("test", after_test, ["deploy", "explain"])
-graph.add_edge("explain", END)
+graph.add_edge("explain", "fix")
+graph.add_edge("fix", "test")
 graph.add_edge("deploy", END)
 app = graph.compile()
 
