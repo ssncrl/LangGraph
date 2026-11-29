@@ -45,8 +45,8 @@ graph.add_edge("test", "deploy")
 graph.add_edge("deploy", END)
 app = graph.compile()
 
-final = app.invoke({"version": "v1.0"})
-print(final)
+for update in app.stream({"version": "v1.0"}):
+    print(update)
 
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
 open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
