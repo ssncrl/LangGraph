@@ -2,8 +2,13 @@ import os
 import shutil
 from typing import TypedDict
 
+from dotenv import load_dotenv
+from langchain_groq import ChatGroq
 from langgraph.graph import StateGraph, START, END #step 4 
 
+load_dotenv()
+# Model names change over time. Current list: https://console.groq.com/docs/models
+llm = ChatGroq(model="openai/gpt-oss-120b")
 
 # The folder: every box reads from it and writes into it
 class State(TypedDict):
@@ -11,6 +16,7 @@ class State(TypedDict):
     code: str      # build writes this
     result: int    # test writes this
     passed: bool   # test writes this
+    explanation: str  # explain writes this
     status: str    # deploy writes this
 
 
@@ -27,6 +33,16 @@ def test(state):
     print("test: add(2, 3) =", result)
     return {"result": result, "passed": result == 5}
 
+def explain(state):
+    code = state["code"]
+    result = state["result"]
+    prompt = f"""A unit test ran on this Python code:
+{code}
+The test was add(2, 3). It should return 5. It returned {result}.
+In one or two sentences: did it pass, and why?"""
+    answer = llm.invoke(prompt)
+    print("explain:", answer.content)
+    return {"explanation": answer.content}
 
 def deploy(state):
     os.makedirs("release", exist_ok=True)
@@ -38,10 +54,12 @@ def deploy(state):
 graph = StateGraph(State)
 graph.add_node("build", build)
 graph.add_node("test", test)
+graph.add_node("explain", explain)
 graph.add_node("deploy", deploy)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
-graph.add_edge("test", "deploy")
+graph.add_edge("test", "explain")
+graph.add_edge("explain", "deploy")
 graph.add_edge("deploy", END)
 app = graph.compile()
 
