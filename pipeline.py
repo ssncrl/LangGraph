@@ -2,12 +2,14 @@ import difflib
 import importlib
 import os
 import shutil
+import sqlite3
+import sys
 from typing import TypedDict
 
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
-from langgraph.graph import StateGraph, START, END #step 4 
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import StateGraph, START, END 
+from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import interrupt, Command
 import calculator  # import the calculator module to ensure it's available for testing
 
@@ -125,16 +127,26 @@ graph.add_edge("explain", "fix")
 graph.add_edge("fix", "test")
 graph.add_edge("give_up", END)
 graph.add_edge("reject", END)
-app = graph.compile(checkpointer=InMemorySaver())  # step 4: add a checkpoint saver
+saver = SqliteSaver(sqlite3.connect("checkpoints.db", check_same_thread=False))
+app = graph.compile(checkpointer=saver)
 
-# A checkpointer saves the folder under a name (thread_id), so a paused run can be found again
-config = {"configurable": {"thread_id": "1"}}
-result = app.invoke({"version": "v1.0", "tries": 0}, config)
-if "__interrupt__" in result:              # the graph stopped inside approve
+# One thread per release: the saved folder for v1.0 lives under this name in checkpoints.db
+config = {"configurable": {"thread_id": "release-v1.0"}}
+waiting = app.get_state(config).interrupts     # questions a paused run is still waiting on
+
+
+if len(sys.argv) > 1:                          # python pipeline.py y   (or n)
+    result = app.invoke(Command(resume=sys.argv[1]), config)
+elif waiting:                                  # already paused: do not start a second run
+    result = {"__interrupt__": waiting}
+else:
+    result = app.invoke({"version": "v1.0", "tries": 0}, config)
+
+if "__interrupt__" in result:
     print(result["__interrupt__"][0].value["diff"])
-    answer = input("Deploy this change? (y/n) ")
-    result = app.invoke(Command(resume=answer), config)   # carry on from approve
-print(result["status"])
+    print("Waiting for a person. Answer with: python pipeline.py y   (or n)")
+else:
+    print(result["status"])
     
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
 open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
