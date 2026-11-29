@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langgraph.graph import StateGraph, START, END #step 4 
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.types import interrupt
+from langgraph.types import interrupt, Command
 import calculator  # import the calculator module to ensure it's available for testing
 
 load_dotenv()
@@ -25,7 +25,7 @@ class State(TypedDict):
     explanation: str  # explain writes this
     tries: int    # explain writes this
     approved: bool  # deploy writes this
-    status: str    # deploy writes this
+    status: str    # # deploy, reject or give_up writes this
 
 
 # The boxes: each one gets the folder and returns only its own fields
@@ -68,6 +68,11 @@ Reply with only the corrected file. No explanation, no markdown."""
     print("fix: the AI rewrote calculator.py")
     return {"code": new_code, "tries": state["tries"] + 1}
 
+def reject(state):
+    open("calculator.py", "w").write(state["original"])
+    print("reject: put the original calculator.py back")
+    return {"status": "rejected by a person"}
+
 def deploy(state):
     os.makedirs("release", exist_ok=True)
     shutil.copy("calculator.py", "release/calculator.py")
@@ -77,6 +82,7 @@ def deploy(state):
 def give_up(state):
     print("give_up: still failing after", state["tries"], "tries")
     return {"status": "not deployed"}
+
 def approve(state):
     # Show a person what changed, then wait. When the run is resumed, this box runs
     # again from the top, and interrupt() returns the person's answer instead of pausing.
@@ -95,6 +101,11 @@ def after_test(state):
         return "give_up"
     return "explain"
 
+# After approve: the person's answer picks the road
+def after_approve(state):
+    if state["approved"]:
+        return "deploy"
+    return "reject"
 
 # The arrows
 graph = StateGraph(State)
@@ -103,16 +114,17 @@ graph.add_node("test", test)
 graph.add_node("explain", explain)
 graph.add_node("fix", fix)
 graph.add_node("approve", approve)
+graph.add_node("reject", reject)
 graph.add_node("deploy", deploy)
 graph.add_node("give_up", give_up)
 graph.add_edge(START, "build")
 graph.add_edge("build", "test")
 graph.add_conditional_edges("test", after_test, ["approve", "explain", "give_up"])
-graph.add_edge("approve", "deploy")
+graph.add_conditional_edges("approve", after_approve, ["deploy", "reject"])
 graph.add_edge("explain", "fix")
 graph.add_edge("fix", "test")
 graph.add_edge("give_up", END)
-graph.add_edge("deploy", END)
+graph.add_edge("reject", END)
 app = graph.compile(checkpointer=InMemorySaver())  # step 4: add a checkpoint saver
 
 # A checkpointer saves the folder under a name (thread_id), so a paused run can be found again
@@ -120,7 +132,9 @@ config = {"configurable": {"thread_id": "1"}}
 result = app.invoke({"version": "v1.0", "tries": 0}, config)
 if "__interrupt__" in result:              # the graph stopped inside approve
     print(result["__interrupt__"][0].value["diff"])
-    print("Paused: waiting for a person.")
+    answer = input("Deploy this change? (y/n) ")
+    result = app.invoke(Command(resume=answer), config)   # carry on from approve
+print(result["status"])
     
 # Save a picture of the graph as graph.png (drawn by the mermaid.ink web service: needs internet)
 open("graph.png", "wb").write(app.get_graph().draw_mermaid_png())
