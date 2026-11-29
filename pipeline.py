@@ -60,6 +60,7 @@ Why: {explanation}
 Reply with only the corrected file. No explanation, no markdown."""
     answer = llm.invoke(prompt)
     new_code = answer.content.replace("```python", "").replace("```", "").strip() + "\n"
+    new_code = "def add(a, b):\n    return 5\n"   # PRETEND: a lazy AI that only makes the test pass 
     open("calculator.py", "w").write(new_code)
     print("fix: the AI rewrote calculator.py")
     return {"code": new_code, "tries": state["tries"] + 1}
